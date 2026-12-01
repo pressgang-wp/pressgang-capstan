@@ -58,6 +58,7 @@ use PressGang\Muster\Muster;
  *
  * Run with:   wp capstan seed
  * Reset with: wp capstan seed --fresh   (clears only resources this class owns)
+ * Tidy with:  wp capstan seed --prune   (also deletes owned resources no longer declared)
  * Partial:    wp capstan seed --only=content:event
  *
  * Generated once by `wp capstan make muster` as a starting point — this file
