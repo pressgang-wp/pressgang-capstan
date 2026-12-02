@@ -68,6 +68,7 @@ final class RequestSimulator
         // separately by the caller.
         remove_all_filters('do_parse_request');
 
+        $this->reset_request_state($GLOBALS['wp']);
         $GLOBALS['wp']->main();
 
         $conditionals = array_keys(array_filter(
@@ -84,6 +85,27 @@ final class RequestSimulator
             'dispatched' => basename($template) === 'dispatch.php',
             'is_404' => is_404(),
         ];
+    }
+
+    /**
+     * Clears what WP::parse_request() leaves behind from the previous URL.
+     *
+     * A real request starts with a fresh WP object; simulating many URLs reuses
+     * one. parse_request() never resets `matched_rule`, so a URL that matches no
+     * rewrite rule (the front page, a bare search) would take the previous URL's
+     * rule as its own and read query variables that were never set — PHP's
+     * "Undefined variable $query/$matches" warnings in class-wp.php.
+     *
+     * @param \WP $wp
+     */
+    private function reset_request_state(\WP $wp): void
+    {
+        $wp->matched_rule = null;
+        $wp->matched_query = null;
+        $wp->query_vars = [];
+        $wp->query_string = '';
+        $wp->request = '';
+        $wp->did_permalink = false;
     }
 
     /**
