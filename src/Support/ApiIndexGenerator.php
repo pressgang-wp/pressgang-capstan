@@ -80,16 +80,17 @@ final class ApiIndexGenerator
     /** Render a full `name(params): return` signature. */
     public function signature(\ReflectionMethod $method): string
     {
-        $params = array_map([$this, 'render_parameter'], $method->getParameters());
+        $self = $method->getDeclaringClass()->getName();
+        $params = array_map(fn (\ReflectionParameter $p): string => $this->render_parameter($p, $self), $method->getParameters());
 
         return $method->getName()
             . '(' . implode(', ', $params) . ')'
-            . ': ' . $this->render_type($method->getReturnType());
+            . ': ' . $this->render_type($method->getReturnType(), $self);
     }
 
-    private function render_parameter(\ReflectionParameter $parameter): string
+    private function render_parameter(\ReflectionParameter $parameter, string $self): string
     {
-        $rendered = $this->render_type($parameter->getType())
+        $rendered = $this->render_type($parameter->getType(), $self)
             . ' ' . ($parameter->isVariadic() ? '...' : '')
             . ($parameter->isPassedByReference() ? '&' : '')
             . '$' . $parameter->getName();
@@ -105,7 +106,12 @@ final class ApiIndexGenerator
         return $rendered;
     }
 
-    private function render_type(?\ReflectionType $type): string
+    /**
+     * @param string $self The declaring class, rendered as `self`. PHP 8.5
+     *                     reports a `self` type by its resolved class name;
+     *                     normalising keeps the index identical across versions.
+     */
+    private function render_type(?\ReflectionType $type, string $self): string
     {
         if ($type === null) {
             return 'mixed';
@@ -118,15 +124,19 @@ final class ApiIndexGenerator
                 return 'null';
             }
 
+            if ($name === $self) {
+                $name = 'self';
+            }
+
             return $type->allowsNull() && $name !== 'mixed' ? $name . '|null' : $name;
         }
 
         if ($type instanceof \ReflectionUnionType) {
-            return implode('|', array_map([$this, 'render_type'], $type->getTypes()));
+            return implode('|', array_map(fn (\ReflectionType $t): string => $this->render_type($t, $self), $type->getTypes()));
         }
 
         if ($type instanceof \ReflectionIntersectionType) {
-            return implode('&', array_map([$this, 'render_type'], $type->getTypes()));
+            return implode('&', array_map(fn (\ReflectionType $t): string => $this->render_type($t, $self), $type->getTypes()));
         }
 
         return 'mixed';

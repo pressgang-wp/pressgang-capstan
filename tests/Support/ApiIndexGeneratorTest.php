@@ -29,6 +29,12 @@ class SampleApi
         return $this;
     }
 
+    /** Names its own class, as PHP 8.5 reports a `self` type. */
+    public function merge(?SampleApi $other): SampleApi
+    {
+        return $this;
+    }
+
     protected function hidden(): void
     {
     }
@@ -73,6 +79,13 @@ class ApiIndexGeneratorTest extends TestCase
 
         $this->assertSame("whereMeta(string \$key, mixed \$value, string \$compare = '='): self", $where['signature']);
         $this->assertSame('Filter', $where['group']);
+    }
+
+    public function testRendersTheDeclaringClassAsSelf(): void
+    {
+        $signature = (new ApiIndexGenerator())->signature(new \ReflectionMethod(SampleApi::class, 'merge'));
+
+        $this->assertSame('merge(self|null $other): self', $signature);
     }
 
     public function testParsesSetsArgsNotesAndDocLinks(): void
