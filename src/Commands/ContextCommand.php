@@ -2,10 +2,12 @@
 
 namespace PressGang\Capstan\Commands;
 
+use PressGang\Capstan\Support\ContextAttributes;
+
 /**
- * Shows a controller's context contract: its declared context getter
- * manifest and the getters available to it. With --add, publishes keys
- * into the manifest.
+ * Shows a controller's context contract: the getters it publishes via
+ * #[Context] or the $context_getters manifest, and the getters available
+ * to it. With --add, publishes keys into the manifest array.
  *
  * Inspection is pure reflection — the controller is never instantiated.
  * Manifest edits are conservative and explicit: you name the keys
@@ -24,7 +26,8 @@ namespace PressGang\Capstan\Commands;
  * method on the controller.
  *
  * [--add-all]
- * : Publish every theme getter not already in the manifest.
+ * : Publish every theme getter not already published by #[Context] or
+ * the manifest.
  *
  * [--force]
  * : Write the manifest change (omit to preview).
@@ -66,19 +69,36 @@ class ContextCommand
         $manifest_decl = $reflection->getDefaultProperties()['context_getters'] ?? [];
         $template = $reflection->getDefaultProperties()['template'] ?? null;
 
-        $manifest = [];
-        $mapped_methods = [];
+        // Same precedence as the framework: #[Context] getters first, then
+        // $context_getters entries, which win on a key clash.
+        $attributed = ContextAttributes::map($reflection);
+        $published = [];
+
+        foreach ($attributed as $key => $method) {
+            $published[$key] = ['getter' => $method, 'via' => 'attribute'];
+        }
 
         foreach ((array) $manifest_decl as $key => $method) {
             if (is_int($key)) {
                 [$key, $method] = [$method, "get_{$method}"];
             }
 
+            $published[$key] = ['getter' => $method, 'via' => 'manifest'];
+        }
+
+        $manifest = [];
+        // Seeded so an attributed getter shadowed by a manifest key is not
+        // listed as unpublished.
+        $mapped_methods = array_values($attributed);
+
+        foreach ($published as $key => $entry) {
+            $method = $entry['getter'];
             $mapped_methods[] = $method;
             $has = $reflection->hasMethod($method);
             $manifest[] = [
-                'context_key' => $key,
+                'context_key' => (string) $key,
                 'getter' => $method,
+                'via' => $entry['via'],
                 'missing' => ! $has,
                 'declared_in' => $has ? $this->declared_in($reflection->getMethod($method)) : null,
             ];
@@ -125,13 +145,14 @@ class ContextCommand
         \WP_CLI::log('');
 
         if ($manifest) {
-            \WP_CLI::log('Context manifest ($context_getters):');
+            \WP_CLI::log('Context manifest (#[Context] and $context_getters):');
             $rows = array_map(fn (array $m): array => [
                 'context key' => $m['context_key'],
                 'getter' => $m['getter'] . ($m['missing'] ? '  (MISSING)' : ''),
+                'via' => $m['via'],
                 'declared in' => $m['declared_in'] ?? '—',
             ], $manifest);
-            \WP_CLI\Utils\format_items('table', $rows, ['context key', 'getter', 'declared in']);
+            \WP_CLI\Utils\format_items('table', $rows, ['context key', 'getter', 'via', 'declared in']);
         } else {
             \WP_CLI::log('Context manifest: (none — context comes from get_context() and parent controllers)');
         }
@@ -147,7 +168,7 @@ class ContextCommand
 
         if ($unmapped) {
             \WP_CLI::log('');
-            \WP_CLI::log('Getters not in the manifest (available, but not auto-published):');
+            \WP_CLI::log('Unpublished getters (no #[Context], not in the manifest):');
 
             foreach ($unmapped as $u) {
                 \WP_CLI::log("  {$u['method']}()  — {$u['declared_in']}");
@@ -186,12 +207,18 @@ class ContextCommand
             \WP_CLI::error("{$reflection->getName()} lives outside the active theme ({$file}) — capstan only edits theme-owned controllers.");
         }
 
+        $attributed = ContextAttributes::map($reflection);
+
+        // A getter already marked #[Context] needs no manifest entry.
         $keys = isset($assoc_args['add'])
-            ? array_values(array_filter(array_map('trim', explode(',', (string) $assoc_args['add']))))
-            : $this->unpublished_keys($reflection);
+            ? array_values(array_filter(
+                array_map('trim', explode(',', (string) $assoc_args['add'])),
+                fn (string $key) => $key !== '' && ! isset($attributed[$key])
+            ))
+            : $this->unpublished_keys($reflection, array_values($attributed));
 
         if ($keys === []) {
-            \WP_CLI::success('Nothing to publish — the manifest already covers every theme getter.');
+            \WP_CLI::success('Nothing to publish — #[Context] and the manifest already cover the requested getters.');
 
             return;
         }
@@ -247,11 +274,13 @@ class ContextCommand
     }
 
     /**
-     * Context keys for every theme getter not already in the manifest.
+     * Context keys for every theme getter not already in the manifest or
+     * marked #[Context].
      *
+     * @param array<int, string> $attributed_methods Methods published by #[Context].
      * @return array<int, string>
      */
-    private function unpublished_keys(\ReflectionClass $reflection): array
+    private function unpublished_keys(\ReflectionClass $reflection, array $attributed_methods): array
     {
         $manifest = (array) ($reflection->getDefaultProperties()['context_getters'] ?? []);
         $mapped = array_map(
@@ -259,6 +288,7 @@ class ContextCommand
             array_keys($manifest),
             $manifest
         );
+        $mapped = array_merge($mapped, $attributed_methods);
 
         $keys = [];
 

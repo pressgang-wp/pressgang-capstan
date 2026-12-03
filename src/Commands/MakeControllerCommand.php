@@ -142,7 +142,7 @@ class MakeControllerCommand
 
         \t/**
         \t * Context keys published to the template, each populated from its
-        \t * get_{key}() getter.
+        \t * get_{key}() getter. Getters marked #[Context] need no entry here.
         \t *
         \t * @var array<int|string, string>
         \t */
